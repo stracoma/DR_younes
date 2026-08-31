@@ -146,12 +146,6 @@ class HomeScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SizedBox(height: 8),
-              Icon(
-                Icons.local_hospital,
-                size: 64,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(height: 8),
               Text(
                 'Choisissez un outil clinique',
                 textAlign: TextAlign.center,
