@@ -63,6 +63,101 @@ class PregnancyCalculator {
 }
 
 // ==========================================
+// CALENDRIER HÉGIRIEN (hégire) — calendrier
+// islamique civil / tabulaire (Koweït).
+// Conversion réversible vers le grégorien.
+// À ±1 jour près selon l'observation de la lune.
+// ==========================================
+class HijriCalendar {
+  static const List<String> monthNames = [
+    'Mouharram',
+    'Safar',
+    "Rabi' al-Awwal",
+    "Rabi' ath-Thani",
+    'Joumada al-Oula',
+    'Joumada ath-Thania',
+    'Rajab',
+    'Chaabane',
+    'Ramadan',
+    'Chawwal',
+    "Dhou al-Qi'da",
+    'Dhou al-Hijja',
+  ];
+
+  static int daysBeforeMonth(int month) => (29.5 * (month - 1)).ceil();
+
+  static bool isLeapYear(int year) => ((11 * year + 14) % 30) < 11;
+
+  static bool isValid(int year, int month, int day) {
+    if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+    return day <= daysInMonth(year, month);
+  }
+
+  static int daysInMonth(int year, int month) {
+    if (month == 12) return isLeapYear(year) ? 30 : 29;
+    return month.isOdd ? 30 : 29;
+  }
+
+  static int toJdn(int year, int month, int day) {
+    return day +
+        daysBeforeMonth(month) +
+        (year - 1) * 354 +
+        (3 + 11 * year) ~/ 30 +
+        1948440 -
+        1;
+  }
+
+  static DateTime jdnToDate(int jdn) {
+    final a = jdn + 32044;
+    final b = (4 * a + 3) ~/ 146097;
+    final c = a - (146097 * b) ~/ 4;
+    final d = (4 * c + 3) ~/ 1461;
+    final e = c - (1461 * d) ~/ 4;
+    final m = (5 * e + 2) ~/ 153;
+    final day = e - (153 * m + 2) ~/ 5 + 1;
+    final month = m + 3 - 12 * (m ~/ 10);
+    final year = 100 * b + d - 4800 + (m ~/ 10);
+    return DateTime(year, month, day);
+  }
+
+  static int dateToJdn(DateTime date) {
+    final a = (14 - date.month) ~/ 12;
+    final y = date.year + 4800 - a;
+    final m = date.month + 12 * a - 3;
+    return date.day +
+        (153 * m + 2) ~/ 5 +
+        365 * y +
+        y ~/ 4 -
+        y ~/ 100 +
+        y ~/ 400 -
+        32045;
+  }
+
+  static ({int year, int month, int day}) toHijri(DateTime date) {
+    final jdn = dateToJdn(date);
+    var year = (30 * (jdn - 1948440) + 10646) ~/ 10631;
+    var month = 12;
+    for (var mi = 1; mi <= 12; mi++) {
+      if (jdn < toJdn(year, mi, 1)) {
+        month = mi - 1;
+        break;
+      }
+    }
+    if (jdn < toJdn(year, 1, 1)) {
+      year -= 1;
+      month = 12;
+    }
+    final day = (jdn - toJdn(year, month, 1)) + 1;
+    return (year: year, month: month, day: day);
+  }
+
+  static DateTime? toGregorian(int year, int month, int day) {
+    if (!isValid(year, month, day)) return null;
+    return jdnToDate(toJdn(year, month, day));
+  }
+}
+
+// ==========================================
 // ÉCRAN PRINCIPAL (ACCUEIL GROSSESSE)
 // ==========================================
 class PregnancyHomeScreen extends StatelessWidget {
@@ -135,6 +230,26 @@ class _DdrScreenState extends State<DdrScreen> {
   DateTime? _ddr;
   DateTime _pastDate = DateTime.now();
   bool _usePastDate = false;
+  bool _useHijri = false;
+  ({int year, int month, int day})? _hijri;
+
+  void _onHijriPicked(DateTime gregorian, int hYear, int hMonth, int hDay) {
+    setState(() {
+      _ddr = gregorian;
+      _hijri = (year: hYear, month: hMonth, day: hDay);
+    });
+  }
+
+  void _onToggleCalendar(bool useHijri) {
+    setState(() {
+      _useHijri = useHijri;
+      if (useHijri && _ddr != null) {
+        _hijri = HijriCalendar.toHijri(_ddr!);
+      } else if (!useHijri) {
+        _hijri = null;
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -164,11 +279,43 @@ class _DdrScreenState extends State<DdrScreen> {
               style: theme.textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            DateField(
-              label: 'Sélectionner la DDR',
-              value: _ddr,
-              onChanged: (d) => setState(() => _ddr = d),
-              lastDate: today,
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(
+                  value: false,
+                  label: Text('Grégorien'),
+                  icon: Icon(Icons.calendar_today),
+                ),
+                ButtonSegment(
+                  value: true,
+                  label: Text('Hégirien'),
+                  icon: Icon(Icons.calendar_month),
+                ),
+              ],
+              selected: {_useHijri},
+              onSelectionChanged: (selection) =>
+                  _onToggleCalendar(selection.first),
+            ),
+            const SizedBox(height: 8),
+            if (_useHijri)
+              HijriDateField(
+                label: 'Sélectionner la DDR (date hégirienne)',
+                value: _hijri,
+                onChanged: _onHijriPicked,
+              )
+            else
+              DateField(
+                label: 'Sélectionner la DDR',
+                value: _ddr,
+                onChanged: (d) => setState(() => _ddr = d),
+                lastDate: today,
+              ),
+            const SizedBox(height: 4),
+            Text(
+              'Résultats affichés en grégorien.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
             ),
             const SizedBox(height: 24),
             SwitchListTile(
@@ -191,12 +338,27 @@ class _DdrScreenState extends State<DdrScreen> {
             ],
             const SizedBox(height: 24),
             if (!valid)
-              Text(
-                'Sélectionnez la DDR pour calculer.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.outline,
-                ),
-                textAlign: TextAlign.center,
+              Column(
+                children: [
+                  Text(
+                    'Sélectionnez la DDR pour calculer.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.outline,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  const Divider(),
+                  Text(
+                    'Dates importantes du calendrier hégirien',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  _IslamicDatesList(),
+                ],
               )
             else ...[
               ResultCard(
@@ -413,6 +575,245 @@ class DateField extends StatelessWidget {
         backgroundColor: theme.colorScheme.surfaceContainerHighest,
         side: BorderSide.none,
       ),
+    );
+  }
+}
+
+// ==========================================
+// CHAMP DE SAISIE D'UNE DATE HÉGIRIENNE
+// (conversion immédiate en grégorien)
+// ==========================================
+class HijriDateField extends StatelessWidget {
+  const HijriDateField({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final ({int year, int month, int day})? value;
+  final void Function(DateTime gregorian, int hYear, int hMonth, int hDay)
+      onChanged;
+
+  Future<void> _pick(BuildContext context) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final todayHijri = HijriCalendar.toHijri(today);
+    final initial = value ??
+        (year: todayHijri.year, month: todayHijri.month, day: todayHijri.day);
+
+    final result = await showDialog<({int year, int month, int day})>(
+      context: context,
+      builder: (_) => _HijriPickerDialog(
+        initialDay: initial.day,
+        initialMonth: initial.month,
+        initialYear: initial.year,
+        lastDate: today,
+      ),
+    );
+    if (result == null) return;
+    final gregorian =
+        HijriCalendar.toGregorian(result.year, result.month, result.day);
+    if (gregorian == null) return;
+    onChanged(gregorian, result.year, result.month, result.day);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final v = value;
+    return OutlinedButton.icon(
+      onPressed: () => _pick(context),
+      icon: const Icon(Icons.calendar_month),
+      label: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Text(
+          v == null
+              ? label
+              : '${v.day} ${HijriCalendar.monthNames[v.month - 1]} ${v.year} AH',
+          style: v == null
+              ? TextStyle(color: theme.hintColor)
+              : theme.textTheme.bodyLarge,
+        ),
+      ),
+      style: OutlinedButton.styleFrom(
+        alignment: Alignment.centerLeft,
+        minimumSize: const Size.fromHeight(52),
+        backgroundColor: theme.colorScheme.surfaceContainerHighest,
+        side: BorderSide.none,
+      ),
+    );
+  }
+}
+
+class _HijriPickerDialog extends StatefulWidget {
+  const _HijriPickerDialog({
+    required this.initialDay,
+    required this.initialMonth,
+    required this.initialYear,
+    required this.lastDate,
+  });
+
+  final int initialDay;
+  final int initialMonth;
+  final int initialYear;
+  final DateTime lastDate;
+
+  @override
+  State<_HijriPickerDialog> createState() => _HijriPickerDialogState();
+}
+
+class _HijriPickerDialogState extends State<_HijriPickerDialog> {
+  late int _year;
+  late int _month;
+  late int _day;
+
+  @override
+  void initState() {
+    super.initState();
+    _year = widget.initialYear;
+    _month = widget.initialMonth;
+    _day = widget.initialDay;
+  }
+
+  List<int> get _years {
+    final todayHijri = HijriCalendar.toHijri(widget.lastDate);
+    final min = todayHijri.year - 20;
+    return [for (var y = todayHijri.year; y >= min; y--) y];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final gregorian = HijriCalendar.toGregorian(_year, _month, _day);
+    final future = gregorian != null && gregorian.isAfter(widget.lastDate);
+    final valid = gregorian != null && !future;
+
+    return AlertDialog(
+      title: const Text('Date hégirienne'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<int>(
+              initialValue: _year,
+              decoration: const InputDecoration(
+                labelText: 'Année (AH)',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final y in _years)
+                  DropdownMenuItem(value: y, child: Text('$y AH')),
+              ],
+              onChanged: (v) => setState(() {
+                if (v != null) _year = v;
+              }),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: _month,
+              decoration: const InputDecoration(
+                labelText: 'Mois',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (var m = 1; m <= 12; m++)
+                  DropdownMenuItem(
+                    value: m,
+                    child: Text(HijriCalendar.monthNames[m - 1]),
+                  ),
+              ],
+              onChanged: (v) => setState(() {
+                if (v != null) _month = v;
+              }),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: _day,
+              decoration: const InputDecoration(
+                labelText: 'Jour',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (var d = 1;
+                    d <= HijriCalendar.daysInMonth(_year, _month);
+                    d++)
+                  DropdownMenuItem(value: d, child: Text('$d')),
+              ],
+              onChanged: (v) => setState(() {
+                if (v != null) _day = v;
+              }),
+            ),
+            const SizedBox(height: 12),
+            if (gregorian != null)
+              Text(
+                '= ${PregnancyCalculator.formatDate(gregorian)} (grégorien)',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            if (future) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Date dans le futur (DDR non valide).',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: valid
+              ? () => Navigator.pop(
+                    context,
+                    (year: _year, month: _month, day: _day),
+                  )
+              : null,
+          child: const Text('OK'),
+        ),
+      ],
+    );
+  }
+}
+
+class _IslamicDatesList extends StatelessWidget {
+  const _IslamicDatesList();
+
+  static const List<String> _lines = [
+    'عاشوراء : 10 محرم',
+    'عيد المولد النبوي : 12 ربيع الأول',
+    'عيد الفطر : 1 شوال',
+    'عيد الأضحى : 10 ذو الحجة',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        for (final line in _lines)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Text(
+              line,
+              textAlign: TextAlign.end,
+              style: theme.textTheme.bodyLarge,
+            ),
+          ),
+      ],
     );
   }
 }
