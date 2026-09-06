@@ -54,6 +54,21 @@ static void my_application_activate(GApplication* application) {
 
   gtk_window_set_default_size(window, 550, 700);
 
+  // Set the application icon (bundled in the data/ directory next to the
+  // executable); resolves the real path so it also works via symlink.
+  g_autoptr(GError) icon_error = nullptr;
+  g_autofree gchar* exe_path = g_file_read_link("/proc/self/exe", &icon_error);
+  if (exe_path != nullptr) {
+    g_autofree gchar* exe_dir = g_path_get_dirname(exe_path);
+    g_autofree gchar* icon_path =
+        g_build_filename(exe_dir, "data", "icon.png", nullptr);
+    g_autoptr(GdkPixbuf) icon_pixbuf =
+        gdk_pixbuf_new_from_file(icon_path, &icon_error);
+    if (icon_pixbuf != nullptr) {
+      gtk_window_set_icon(window, icon_pixbuf);
+    }
+  }
+
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);

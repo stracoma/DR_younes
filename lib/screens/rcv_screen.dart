@@ -19,9 +19,11 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
   final _pasController = TextEditingController();
   final _ctController = TextEditingController();
   final _hdlController = TextEditingController();
+  final _ageDiagController = TextEditingController();
+  final _hba1cController = TextEditingController();
+  final _egfrController = TextEditingController();
 
   bool _atteinteOrgane = false;
-  bool _dureePlus10Ans = false;
 
   Map<String, dynamic>? _resultat;
 
@@ -35,26 +37,27 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
 
       if (age == null ||
           age < 40 ||
-          age > 89 ||
+          age > (_isDiabetique ? 69 : 89) ||
           pas == null ||
           ctG == null ||
           hdlG == null ||
           hdlG >= ctG) {
+        final bool vieuxDiabetique = _isDiabetique && age != null && age > 69;
+        final bool tresEleve = vieuxDiabetique && _atteinteOrgane;
         _resultat = {
-          'titre': 'Données incomplètes ou invalides',
-          'desc':
-              'Veuillez saisir un âge valide (entre 40 et 89 ans), la PAS, le cholestérol total et le HDL (le HDL doit être inférieur au cholestérol total).',
-          'color': Colors.grey.shade800,
-          'bg': Colors.grey.shade100,
+          'titre': tresEleve
+              ? 'Risque très élevé'
+              : 'Données incomplètes ou invalides',
+          'desc': vieuxDiabetique
+              ? 'il n\'existe pas actuellement de calculateur ESC donnant un SCORE2-Diabetes fiable spécifiquement pour un diabétique de plus de 69 ans.'
+              : 'Veuillez saisir un âge valide (${_isDiabetique ? '40-69 ans pour SCORE2-Diabetes' : '40-89 ans'}), la PAS, le cholestérol total et le HDL (le HDL doit être inférieur au cholestérol total).',
+          'color': tresEleve ? Colors.purple.shade900 : Colors.grey.shade800,
+          'bg': tresEleve ? Colors.purple.shade50 : Colors.grey.shade100,
         };
         return;
       }
 
-      final double nonHdlG = ctG - hdlG;
-      final bool htaSevere = pas >= 180;
-      final bool dyslipidemieSevere = nonHdlG >= 2.20;
-      final bool auMoinsUnFdrMajeur =
-          _fumeur || htaSevere || dyslipidemieSevere;
+      final bool isSenior = age >= 70;
 
       if (_isDiabetique) {
         if (_atteinteOrgane) {
@@ -67,38 +70,89 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
             'color': Colors.purple.shade900,
             'bg': Colors.purple.shade50,
           };
-        } else if (_dureePlus10Ans || auMoinsUnFdrMajeur) {
-          List<String> raisons = [];
-          if (_dureePlus10Ans) raisons.add('Diabète ≥ 10 ans');
-          if (_fumeur) raisons.add('Tabagisme');
-          if (htaSevere) raisons.add('HTA sévère (PAS ≥ 180)');
-          if (dyslipidemieSevere) {
-            raisons.add('Dyslipidémie sévère (Non-HDL ≥ 2.20 g/L)');
-          }
-
-          _resultat = {
-            'niveau': 'RISQUE ÉLEVÉ',
-            'pourcentage': '10% à 19%',
-            'desc': 'Diabète associé à : ${raisons.join(', ')}.',
-            'cibleLdl': '< 0.70 g/L (1.8 mmol/L)',
-            'color': Colors.red.shade800,
-            'bg': Colors.red.shade50,
-          };
-        } else {
-          _resultat = {
-            'niveau': 'RISQUE MODÉRÉ',
-            'pourcentage': '< 10%',
-            'desc':
-                'Diabète récent (< 10 ans), bien contrôlé, sans atteinte d\'organe ni autre facteur de risque majeur.',
-            'cibleLdl': '< 1.00 g/L (2.6 mmol/L)',
-            'color': Colors.orange.shade800,
-            'bg': Colors.orange.shade50,
-          };
+          return;
         }
+
+        // Diabétique : SCORE2-Diabetes (ESC 2023) — uniquement 40-69 ans.
+        final ageDiag = double.tryParse(
+          _ageDiagController.text.replaceAll(',', '.'),
+        );
+        final hba1cPct = double.tryParse(
+          _hba1cController.text.replaceAll(',', '.'),
+        );
+        final egfr = double.tryParse(_egfrController.text.replaceAll(',', '.'));
+
+        if (ageDiag == null ||
+            ageDiag < 10 ||
+            ageDiag > age ||
+            hba1cPct == null ||
+            hba1cPct < 3 ||
+            hba1cPct > 20 ||
+            egfr == null ||
+            egfr < 15 ||
+            egfr > 140) {
+          _resultat = {
+            'titre': 'Données incomplètes ou invalides',
+            'desc':
+                'Veuillez saisir l\'âge au diagnostic du diabète (entre 10 et l\'âge actuel), l\'HbA1c (en %, entre 3 et 20) et l\'eGFR (mL/min/1,73 m²).',
+            'color': Colors.grey.shade800,
+            'bg': Colors.grey.shade100,
+          };
+          return;
+        }
+
+        final double hba1cMmol = (hba1cPct - 2.15) * 10.929;
+
+        final double pctRisque = _score2Diabetes(
+          age: age,
+          homme: _isHomme,
+          fumeur: _fumeur,
+          pas: pas,
+          tcMmol: ctG * 2.586,
+          hdlMmol: hdlG * 2.586,
+          ageDiag: ageDiag,
+          hba1c: hba1cMmol,
+          egfr: egfr,
+        );
+
+        String cibleLdl;
+        String niveau;
+        Color color;
+        Color bg;
+        if (pctRisque >= 20.0) {
+          niveau = 'RISQUE TRÈS ÉLEVÉ (SCORE2-Diabetes)';
+          cibleLdl = '< 0.55 g/L (1.4 mmol/L)';
+          color = Colors.purple.shade900;
+          bg = Colors.purple.shade50;
+        } else if (pctRisque >= 10.0) {
+          niveau = 'RISQUE ÉLEVÉ (SCORE2-Diabetes)';
+          cibleLdl = '< 0.70 g/L (1.8 mmol/L)';
+          color = Colors.red.shade800;
+          bg = Colors.red.shade50;
+        } else if (pctRisque >= 5.0) {
+          niveau = 'RISQUE MODÉRÉ (SCORE2-Diabetes)';
+          cibleLdl = '< 1.00 g/L (2.6 mmol/L)';
+          color = Colors.orange.shade800;
+          bg = Colors.orange.shade50;
+        } else {
+          niveau = 'RISQUE FAIBLE (SCORE2-Diabetes)';
+          cibleLdl = '< 1.16 g/L (3.0 mmol/L)';
+          color = Colors.green.shade800;
+          bg = Colors.green.shade50;
+        }
+
+        _resultat = {
+          'niveau': niveau,
+          'pourcentage': '${pctRisque.toStringAsFixed(1)}%',
+          'desc':
+              'Risque SCORE2-Diabetes de maladie cardiovasculaire fatale et non fatale à 10 ans (ESC 2023, recalibré France / risque faible).',
+          'cibleLdl': cibleLdl,
+          'color': color,
+          'bg': bg,
+        };
         return;
       }
 
-      final bool isSenior = age >= 70;
       final String scoreNom = isSenior ? 'SCORE2-OP' : 'SCORE2';
 
       final double tcMmol = ctG * 2.586;
@@ -122,7 +176,8 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
       double lp;
       if (isSenior) {
         if (_isHomme) {
-          lp = 0.0634 * (age - 73) +
+          lp =
+              0.0634 * (age - 73) +
               0.3524 * smk +
               0.0094 * (pas - 150) +
               0.0850 * (tcMmol - 6) +
@@ -132,7 +187,8 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
               0.0073 * (age - 73) * (tcMmol - 6) +
               0.0091 * (age - 73) * (hdlMmol - 1.4);
         } else {
-          lp = 0.0789 * (age - 73) +
+          lp =
+              0.0789 * (age - 73) +
               0.4921 * smk +
               0.0102 * (pas - 150) +
               0.0605 * (tcMmol - 6) +
@@ -144,7 +200,8 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
         }
       } else {
         if (_isHomme) {
-          lp = 0.3742 * (age - 60) / 5 +
+          lp =
+              0.3742 * (age - 60) / 5 +
               smk * 0.6012 +
               0.2777 * (pas - 120) / 20 +
               0.1458 * (tcMmol - 6) +
@@ -154,7 +211,8 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
               (-0.0281) * (age - 60) / 5 * (tcMmol - 6) +
               0.0426 * (age - 60) / 5 * (hdlMmol - 1.3) / 0.5;
         } else {
-          lp = 0.4648 * (age - 60) / 5 +
+          lp =
+              0.4648 * (age - 60) / 5 +
               smk * 0.7744 +
               0.3131 * (pas - 120) / 20 +
               0.1002 * (tcMmol - 6) +
@@ -175,14 +233,14 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
       Color color;
       Color bg;
 
-      final double seuilModere =
-          age < 50 ? 2.5 : (isSenior ? 7.5 : 5.0);
-      final double seuilEleve =
-          age < 50 ? 7.5 : (isSenior ? 15.0 : 10.0);
+      final double seuilModere = age < 50 ? 2.5 : (isSenior ? 7.5 : 5.0);
+      final double seuilEleve = age < 50 ? 7.5 : (isSenior ? 15.0 : 10.0);
 
       if (pctRisque >= seuilEleve) {
         niveau = 'RISQUE ÉLEVÉ ($scoreNom)';
-        cibleLdl = isSenior ? '< 0.55 g/L (1.4 mmol/L)' : '< 0.70 g/L (1.8 mmol/L)';
+        cibleLdl = isSenior
+            ? '< 0.55 g/L (1.4 mmol/L)'
+            : '< 0.70 g/L (1.8 mmol/L)';
         color = Colors.purple.shade900;
         bg = Colors.purple.shade50;
       } else if (pctRisque >= seuilModere) {
@@ -207,6 +265,126 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
         'bg': bg,
       };
     });
+  }
+
+  double _score2Diabetes({
+    required double age,
+    required bool homme,
+    required bool fumeur,
+    required double pas,
+    required double tcMmol,
+    required double hdlMmol,
+    required double ageDiag,
+    required double hba1c,
+    required double egfr,
+  }) {
+    final smk = fumeur ? 1.0 : 0.0;
+    final ageTerm = (age - 60) / 5;
+    final bpTerm = (pas - 120) / 20;
+    final tcTerm = tcMmol - 6;
+    final hdlTerm = (hdlMmol - 1.3) / 0.5;
+    final lnEggTerm = (log(egfr) - 4.5) / 0.15;
+    final hbaTerm = (hba1c - 31) / 9.34;
+
+    double scale1, scale2, s0, lp;
+    if (homme) {
+      lp =
+          0.5368 * ageTerm +
+          0.4774 * smk +
+          0.1322 * bpTerm +
+          0.6457 +
+          0.1102 * tcTerm +
+          -0.1087 * hdlTerm +
+          -0.0672 * ageTerm * smk +
+          -0.0268 * ageTerm * bpTerm +
+          -0.0983 * ageTerm +
+          -0.0181 * ageTerm * tcTerm +
+          0.0095 * ageTerm * hdlTerm +
+          -0.0998 * ((ageDiag - 50) / 5) +
+          0.0955 * hbaTerm +
+          -0.0591 * lnEggTerm +
+          0.0058 * lnEggTerm * lnEggTerm +
+          -0.0134 * hbaTerm * ageTerm +
+          0.0115 * lnEggTerm * ageTerm;
+      s0 = 0.9605;
+      scale1 = -0.5699;
+      scale2 = 0.7476;
+    } else {
+      lp =
+          0.6624 * ageTerm +
+          0.6139 * smk +
+          0.1421 * bpTerm +
+          0.8096 +
+          0.1127 * tcTerm +
+          -0.1568 * hdlTerm +
+          -0.1122 * ageTerm * smk +
+          -0.0167 * ageTerm * bpTerm +
+          -0.1272 * ageTerm +
+          -0.0200 * ageTerm * tcTerm +
+          0.0186 * ageTerm * hdlTerm +
+          -0.118 * ((ageDiag - 50) / 5) +
+          0.1173 * hbaTerm +
+          -0.0640 * lnEggTerm +
+          0.0062 * lnEggTerm * lnEggTerm +
+          -0.0196 * hbaTerm * ageTerm +
+          0.0169 * lnEggTerm * ageTerm;
+      s0 = 0.9776;
+      scale1 = -0.7380;
+      scale2 = 0.7019;
+    }
+
+    final double raw = 1.0 - pow(s0, exp(lp));
+    final double risk = 1.0 - exp(-exp(scale1 + scale2 * log(-log(1.0 - raw))));
+    return risk * 100.0;
+  }
+
+  Widget _champsScoreSelonAge() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(top: 6, bottom: 10),
+          child: Text(
+            'Diabétique (40-69 ans) : score SCORE2-Diabetes (ESC 2023) utilisé.',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+        TextField(
+          controller: _ageDiagController,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Âge au diagnostic du diabète (ans)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _hba1cController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'HbA1c (%)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _egfrController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'eGFR (mL/min/1,73 m²)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   @override
@@ -234,7 +412,7 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
                   ),
                   subtitle: Text(
                     _isDiabetique
-                        ? 'Algorithme ESC SCORE2-Diabetes'
+                        ? 'Algorithme ESC SCORE2-Diabetes (40-69 ans)'
                         : 'Algorithme ESC SCORE2 / SCORE2-OP (Non diabétique)',
                   ),
                   value: _isDiabetique,
@@ -278,9 +456,11 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
               TextField(
                 controller: _ageController,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Âge (40 - 89 ans)',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: _isDiabetique
+                      ? 'Âge (40 - 69 ans)'
+                      : 'Âge (40 - 89 ans)',
+                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 10),
@@ -328,7 +508,7 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
               if (_isDiabetique) ...[
                 const Divider(height: 25),
                 const Text(
-                  'Complications et ancienneté du diabète :',
+                  'Complications du diabète :',
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 CheckboxListTile(
@@ -342,12 +522,7 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
                   onChanged: (v) =>
                       setState(() => _atteinteOrgane = v ?? false),
                 ),
-                CheckboxListTile(
-                  title: const Text('Durée du diabète ≥ 10 ans'),
-                  value: _dureePlus10Ans,
-                  onChanged: (v) =>
-                      setState(() => _dureePlus10Ans = v ?? false),
-                ),
+                if (!_atteinteOrgane) _champsScoreSelonAge(),
               ],
 
               const SizedBox(height: 15),
@@ -366,7 +541,21 @@ class _ScoreCvScreenState extends State<ScoreCvScreen> {
                     color: _resultat!['bg'],
                     child: Padding(
                       padding: const EdgeInsets.all(16.0),
-                      child: Text(_resultat!['desc']),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _resultat!['titre'],
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: _resultat!['color'],
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(_resultat!['desc']),
+                        ],
+                      ),
                     ),
                   )
                 else
