@@ -1,9 +1,7 @@
 #!/bin/bash
 echo -n "commit ? "
-read commit
-nom='$commit'
+read -r commit
 git add .
-git commit -m $nom
+git commit -m "$commit"
 git push
 echo 'fait'
-
